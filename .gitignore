@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Local databases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Sensitive configuration
+.env
+.streamlit/secrets.toml
+
+# Python cache
+__pycache__/

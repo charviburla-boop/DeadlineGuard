@@ -8,6 +8,14 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from google import genai
 from google.genai import types
+from database import (
+    init_db,
+    email_exists,
+    save_analysis,
+    get_all_deadlines,
+    get_email_history,
+    clear_database
+)
 
 
 # PAGE CONFIGURATION
@@ -79,9 +87,8 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-# SESSION STATE
-if "history_v4" not in st.session_state:
-    st.session_state.history_v4 = []
+# DATABASE INITIALISATION
+init_db()
 
 
 # GEMINI CONFIGURATION
@@ -97,16 +104,9 @@ def current_date():
 
 
 # DUPLICATE EMAIL DETECTION
-def normalise_email(email):
-    return " ".join(email.lower().split())
-
-
+# DUPLICATE EMAIL DETECTION
 def is_duplicate(email):
-    return any(
-        normalise_email(item["email"])
-        == normalise_email(email)
-        for item in st.session_state.history_v4
-    )
+    return email_exists(email)
 
 
 # BASIC DATE EXTRACTION AS FALLBACK
@@ -360,11 +360,9 @@ def display_deadline(item):
                 )
 
 
-# COLLECT ALL DETECTED DEADLINE RECORDS
-all_deadlines = []
-
-for entry in st.session_state.history_v4:
-    all_deadlines.extend(entry["deadlines"])
+# RETRIEVE DATABASE RECORDS
+all_deadlines = get_all_deadlines()
+email_history = get_email_history()
 
 
 # SIDEBAR
@@ -396,7 +394,7 @@ with st.sidebar:
         st.caption("● Gemini API key missing")
 
     st.caption("Student Workspace")
-    st.caption("DeadlineGuard · Version 0.4")
+    st.caption("DeadlineGuard · Version 0.5A")
 
 
 # DASHBOARD
@@ -435,7 +433,7 @@ if page == "Dashboard":
 
     col1.metric(
         "Emails analysed",
-        len(st.session_state.history_v4)
+        len(email_history)
     )
 
     col2.metric(
@@ -468,15 +466,16 @@ if page == "Dashboard":
 
     st.subheader("Email analysis history")
 
-    for entry in reversed(
-        st.session_state.history_v4
-    ):
+    for entry in email_history:
 
         with st.expander(
-            f"Email — {len(entry['deadlines'])} "
-            "deadline record(s)"
+            f"Email #{entry['id']} — "
+            f"{entry['deadline_count']} deadline record(s)"
         ):
-            st.text(entry["email"])
+            st.text(entry["content"])
+            st.caption(
+                f"Analysed at: {entry['analysed_at']} UTC"
+            )
 
 
 # ANALYSE EMAIL PAGE
@@ -563,14 +562,7 @@ elif page == "Analyse Email":
                         clean_email
                     )
 
-                result = {
-                    "email": clean_email,
-                    "deadlines": deadlines
-                }
-
-                st.session_state.history_v4.append(
-                    result
-                )
+                save_analysis(clean_email, deadlines)
 
                 st.divider()
                 st.subheader("Analysis results")
@@ -674,6 +666,7 @@ elif page == "Email Accounts":
 
 
 # SETTINGS PAGE
+# SETTINGS PAGE
 elif page == "Settings":
 
     st.title("⚙️ Settings")
@@ -689,16 +682,29 @@ elif page == "Settings":
 
     st.divider()
 
-    st.subheader("Analysis history")
+    st.subheader("Database storage")
 
-    st.write(
-        "Clear all analysed emails and detected "
-        "deadline records from this session."
+    st.success("SQLite database connected")
+
+    st.write("Stored emails:", len(email_history))
+    st.write("Stored deadlines:", len(all_deadlines))
+
+    st.divider()
+
+    st.subheader("Clear stored data")
+
+    st.warning(
+        "This permanently deletes all stored emails, "
+        "deadlines and change history."
     )
 
-    if st.button("Clear history"):
+    confirm = st.checkbox(
+        "I understand that this cannot be undone."
+    )
 
-        st.session_state.history_v4 = []
+    if st.button("Clear database", disabled=not confirm):
 
-        st.success("History cleared successfully.")
+        clear_database()
+
+        st.rerun()
 
