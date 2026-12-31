@@ -1,5 +1,7 @@
 
 import sqlite3
+import re
+from datetime import date
 import hashlib
 from pathlib import Path
 
@@ -111,6 +113,149 @@ def email_exists(email):
 
         conn.close()
 
+# Generate a standardised task name
+def normalise_task(task, module=None):
+
+    task = (task or "").lower()
+
+    if module:
+        task = re.sub(
+            r"\b" + re.escape(module.lower()) + r"\b",
+            "",
+            task
+        )
+
+    task = re.sub(r"[^a-z0-9]+", " ", task)
+
+    return " ".join(task.split())
+def is_valid_date(value):
+    if not value:
+        return False
+
+    try:
+        date.fromisoformat(value)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+# Find an existing matching deadline
+def find_matching_deadline(conn, item):
+
+    module = (item.get("module") or "").strip().upper()
+
+    task = normalise_task(
+        item.get("task"),
+        module
+    )
+
+    if not module or not task:
+        return None
+
+    rows = conn.execute(
+        """
+        SELECT * FROM deadlines
+        WHERE UPPER(TRIM(module)) = ?
+        """,
+        (module,)
+    ).fetchall()
+
+    matches = []
+
+    for row in rows:
+
+        existing_task = normalise_task(
+            row["task"],
+            row["module"]
+        )
+
+        if existing_task == task:
+            matches.append(dict(row))
+
+    if len(matches) == 1:
+        return matches[0]
+
+    return None
+
+# Update an existing deadline and record its history
+def update_deadline(conn, existing, item, email_id):
+
+    event_type = item.get("event_type")
+
+    old_date = existing["deadline_date"]
+    old_time = existing["deadline_time"]
+
+    if event_type == "cancelled":
+
+        new_date = old_date
+        new_time = old_time
+        status = "cancelled"
+
+    else:
+
+        new_date = item.get("deadline_date")
+        new_time = item.get("deadline_time")
+        status = existing["status"]
+            # Skip updates when nothing has changed
+    if (
+        old_date == new_date
+        and old_time == new_time
+        and existing["status"] == status
+    ):
+        return
+
+
+    # Record the change
+    conn.execute(
+        """
+        INSERT INTO deadline_history (
+            deadline_id,
+            email_id,
+            old_date,
+            new_date,
+            old_time,
+            new_time,
+            change_type
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            existing["id"],
+            email_id,
+            old_date,
+            new_date,
+            old_time,
+            new_time,
+            event_type
+        )
+    )
+
+    # Update the existing deadline
+    conn.execute(
+        """
+        UPDATE deadlines
+        SET email_id = ?,
+            deadline_date = ?,
+            deadline_time = ?,
+            action = ?,
+            event_type = ?,
+            evidence = ?,
+            evidence_verified = ?,
+            status = ?,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        (
+            email_id,
+            new_date,
+            new_time,
+            item.get("action"),
+            event_type,
+            item.get("evidence"),
+            int(bool(item.get("evidence_verified"))),
+            status,
+            existing["id"]
+        )
+    )
 
 # Save an email and its extracted deadlines
 def save_analysis(email, deadlines):
@@ -130,6 +275,32 @@ def save_analysis(email, deadlines):
         email_id = cursor.lastrowid
 
         for item in deadlines:
+            # Remove invalid deadline dates
+            if not is_valid_date(item.get("deadline_date")):
+                item["deadline_date"] = None
+
+            existing = find_matching_deadline(conn, item)
+
+            event_type = item.get("event_type")
+
+            if (
+                existing
+                and item.get("evidence_verified")
+                and (
+                    event_type == "cancelled"
+                    or (
+                        event_type == "updated"
+                        and is_valid_date(item.get("deadline_date"))
+                        and existing["status"] != "cancelled"
+                    )
+                )
+            ):
+
+                update_deadline(
+                    conn, existing, item, email_id
+                )
+
+                continue
 
             status = (
                 "cancelled"
@@ -258,6 +429,27 @@ def clear_database():
 
         conn.close()
 
+# Retrieve changes made to a deadline
+def get_deadline_history(deadline_id):
+
+    conn = get_connection()
+
+    try:
+
+        rows = conn.execute(
+            """
+            SELECT * FROM deadline_history
+            WHERE deadline_id = ?
+            ORDER BY id
+            """,
+            (deadline_id,)
+        ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    finally:
+
+        conn.close()
 # Initialise database when executed directly
 if __name__ == "__main__":
 

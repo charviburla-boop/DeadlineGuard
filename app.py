@@ -14,6 +14,7 @@ from database import (
     save_analysis,
     get_all_deadlines,
     get_email_history,
+    get_deadline_history,
     clear_database
 )
 
@@ -297,11 +298,33 @@ def display_deadline(item):
             f"{item.get('category') or 'Other'}"
         )
 
+        history = (
+            get_deadline_history(item["id"])
+            if item.get("id") is not None
+            else []
+        )
+
         if event_type == "cancelled":
-            st.info("Cancellation detected")
+            if history:
+                st.info("Assignment cancelled")
+            else:
+                st.warning(
+                    "Cancellation announcement — "
+                    "original task not confirmed"
+                )
 
         elif event_type == "updated":
-            st.warning("Deadline change detected")
+            if history:
+                st.success("Existing deadline updated")
+            else:
+                st.info(
+                    "New task added from a deadline extension email."
+                )
+
+                st.caption(
+                    "No previously stored task could be matched. "
+                    "Please verify the deadline."
+                )
 
         if not item.get("evidence_verified"):
             st.warning(
@@ -360,6 +383,56 @@ def display_deadline(item):
                 )
 
 
+        # Display deadline change history
+        if item.get("id") is not None:
+
+            if history:
+
+                with st.expander(
+                    f"View deadline change history ({len(history)} changes)"
+                ):
+
+                    first = history[0]
+
+                    st.caption("Original deadline")
+
+                    st.write(
+                        format_date(first["old_date"]),
+                        first["old_time"] or "Time not specified"
+                    )
+
+                    for change in history:
+
+                        st.divider()
+
+                        if change["change_type"] == "cancelled":
+
+                            st.info("Assignment cancelled")
+
+                        elif change["change_type"] == "updated":
+
+                            st.warning("Deadline updated")
+
+                            st.caption("Previous deadline")
+
+                            st.write(
+                                format_date(change["old_date"]),
+                                change["old_time"] or "Time not specified"
+                            )
+
+                            st.caption("New deadline")
+
+                            st.write(
+                                format_date(change["new_date"]),
+                                change["new_time"] or "Time not specified"
+                            )
+
+                        st.caption(
+                            f"Recorded at: {change['changed_at']} UTC"
+                        )
+
+
+
 # RETRIEVE DATABASE RECORDS
 all_deadlines = get_all_deadlines()
 email_history = get_email_history()
@@ -394,7 +467,7 @@ with st.sidebar:
         st.caption("● Gemini API key missing")
 
     st.caption("Student Workspace")
-    st.caption("DeadlineGuard · Version 0.5A")
+    st.caption("DeadlineGuard · Version 0.5B")
 
 
 # DASHBOARD
